@@ -13,7 +13,7 @@ Saya menulis paper akademik dan butuh tahu seberapa "berbau AI" teks saya sebelu
 
 Repo open-source `nono-ai` berisi skill detektor berbentuk:
 
-- **Script Python deterministik** yang menilai satu file teks dan mengeluarkan JSON (skor, band, bukti, peringatan). Skor SELALU lahir dari script — agent AI hanya menjalankan, membaca, dan menjelaskan.
+- **Script Python deterministik** yang menilai satu input teks — file utuh, satu paragraf tempelan, atau pipe — dan mengeluarkan JSON (skor, band, bukti, peringatan). Skor SELALU lahir dari script — agent AI hanya menjalankan, membaca, dan menjelaskan.
 - **Harness uji + kalibrasi** yang mengukur performa di dataset berlabel, menghitung ambang dari kuantil skor teks manusia, dan membekukannya.
 - **Skill markdown** sebagai pembungkus tipis: aturan bagaimana agent memakai script tanpa pernah menaksir skor sendiri.
 
@@ -48,6 +48,8 @@ Penilaian memakai 3 tier: (1) sinyal statistik/stilometri murah, (2) checkpoint 
 25. Sebagai pengguna open-source lain, saya ingin lisensi MIT dan dokumentasi limitasi yang jujur, sehingga saya tahu untuk apa alat ini layak dan tidak layak dipakai.
 26. Sebagai pengguna open-source lain, saya ingin tier yang gagal dimuat dilaporkan eksplisit (bukan fallback diam-diam), sehingga saya tahu jalur mana yang benar-benar menghasilkan skor.
 27. Sebagai pengulas akademik, saya ingin README memuat tabel hasil per gerbang dengan angka terukur, sehingga saya bisa menilai kelayakan alat ini dari bukti.
+28. Sebagai penulis paper, saya ingin menilai satu paragraf atau cuplikan lewat `--text` atau pipe stdin tanpa bikin file, sehingga saya bisa mengecek bagian tertentu tulisan saya secara langsung.
+29. Sebagai penulis paper, saya ingin skor paragraf dikelompokkan di output, sehingga saya tahu paragraf mana dari draft saya yang paling "berbau AI".
 
 ## Implementation Decisions
 
@@ -55,7 +57,7 @@ Penilaian memakai 3 tier: (1) sinyal statistik/stilometri murah, (2) checkpoint 
 
 | File | Isi |
 |---|---|
-| `detect.py` | CLI penilai: `python detect.py <file.txt> [--json] [--sentences] [--profile academic]`. Exit code: 0 human, 1 ragu, 2 ai, 3 error. |
+| `detect.py` | CLI penilai: `python detect.py <file.txt> [--json] [--sentences] [--profile academic]`; menerima juga `--text "<cuplikan>"` atau pipe stdin untuk paragraf tunggal. Exit code: 0 human, 1 ragu, 2 ai, 3 error. |
 | `bench.py` | Harness: `python bench.py <folder-data> --mode calibrate|evaluate|audit`. Menghitung FPR/TPR@1%/per-korpus, refit ambang (mode calibrate), verdict audit. |
 | `download_data.py` | Unduh dataset + model dengan pin revisi HF + checksum; simpan ke `data/` (gitignored). |
 | `calib.json` | Ambang beku (kuantil skor manusia), bobot agregasi tier, versi torch/transformers, hash revisi model, `score_version`. |
@@ -76,6 +78,17 @@ Penilaian memakai 3 tier: (1) sinyal statistik/stilometri murah, (2) checkpoint 
 5. **Agregasi**: rumus beku dari calib.json (bobot + ambang per tier) → `p_ai` 0–1.
 6. **Verdict**: band human (<0,2) / ragu (0,2–0,6) / ai (>0,6) — awal, dikalibrasi ulang; teks < 150 kata dipaksa minimal "ragu".
 7. **Keluar JSON** (kunci terurut, angka dibulatkan 4 desimal).
+
+### Input — apa yang dinilai, sampai seberapa halus
+
+- **Tiga cara masuk** (semua menghasilkan kontrak JSON yang sama):
+  1. **Path file** — utama, untuk draft/bab utuh: `python detect.py paper.txt --json`.
+  2. **`--text "<cuplikan>"`** — satu paragraf atau beberapa kalimat tanpa bikin file.
+  3. **Pipe stdin** — `pbpaste`/pemilihan editor di-pipe: `cat paragraf.txt | python detect.py --json` atau pipe langsung dari aplikasi lain.
+- **Granularitas**: pipeline selalu sama (normalisasi → segmen kalimat → window 512/256 → skor). Output `sentences[]` memberi skor **per kalimat**; **per paragraf** = baca subkelompok kalimat milik paragraf itu (deteksi segmen paragraf memakai pemisah baris kosong, dilaporkan sebagai grup di `sentences[]`).
+- **Skor mengikuti input**: kirim satu paragraf → skornya skor paragraf itu, bukan seluruh paper. File utuh → satu skor dokumen + rincian per kalimat.
+- **Teks pendek**: ≥1 kalimat tetap dinilai; < 150 kata dipaksa minimal band "ragu" (pipeline langkah 6); < 50 kata = out of scope.
+- **Batch multi-folder tidak ada di v1** — cukup loop shell (`for f in *.txt; do python detect.py $f; done`).
 
 ### Kontrak output JSON (dari desain percakapan)
 
@@ -142,8 +155,8 @@ Protokol split: latih/kalibrasi/uji = 60/20/20, **group split per dokumen sumber
 
 ### SKILL.md (aturan inti agent)
 
-- Selalu `python detect.py <path> --json`; jangan pernah menilai teks sendiri.
-- Kirim path file, bukan tempel teks panjang ke dalam percakapan.
+- Selalu `python detect.py <path> --json` untuk dokumen utuh; untuk cuplikan/paragraf tunggal pakai `--text` atau pipe stdin — jangan pernah menilai teks sendiri.
+- Kirim path file (atau teks cuplikan lewat flag/pipe), bukan tempel teks panjang ke dalam percakapan.
 - Baca `band`, `tiers`, `detector_modes`, `warnings`; kutip dalam jawaban.
 - Band `ragu` → jelaskan bukti & sarankan revisi; jangan vonis.
 - Teks < 150 kata atau coverage < 100% → sebutkan batasnya.
